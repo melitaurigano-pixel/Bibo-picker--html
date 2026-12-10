@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>BIBO Studio | კოორდინატების ამღები — ა</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: #f0fdf4;
+      color: #0f172a;
+      display: flex;
+      justify-content: center;
+    }
+
+    .app {
+      width: 100%;
+      max-width: 560px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card {
+      background: #ffffff;
+      border: 2px solid #cbd5e1;
+      border-radius: 18px;
+      padding: 14px;
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.05);
+    }
+
+    .toolbar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+
+    .btn {
+      border: 1.5px solid #cbd5e1;
+      background: #f8fafc;
+      color: #0f172a;
+      padding: 7px 12px;
+      border-radius: 10px;
+      font-weight: 800;
+      font-size: 0.82rem;
+      cursor: pointer;
+    }
+
+    .btn.active {
+      background: #0f766e;
+      color: #ffffff;
+      border-color: #0f766e;
+    }
+
+    .btn.stroke2.active {
+      background: #2563eb;
+      border-color: #2563eb;
+    }
+
+    .btn.danger {
+      background: #fef2f2;
+      color: #991b1b;
+      border-color: #fecaca;
+    }
+
+    .btn.copy {
+      background: #ecfdf5;
+      color: #065f46;
+      border-color: #6ee7b7;
+    }
+
+    .stage {
+      width: 100%;
+      aspect-ratio: 1 / 0.78;
+      background: #ffffff;
+      border: 2px solid #94a3b8;
+      border-radius: 14px;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    svg.board {
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+    }
+
+    .line-guide {
+      stroke: #bfdbfe;
+      stroke-width: 1.6;
+    }
+
+    .line-mid {
+      stroke: #fecdd3;
+      stroke-width: 1.8;
+      stroke-dasharray: 8 8;
+    }
+
+    .grid-line {
+      stroke: #f1f5f9;
+      stroke-width: 1;
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 120px;
+      border-radius: 12px;
+      border: 1.5px solid #cbd5e1;
+      padding: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.82rem;
+      color: #0f172a;
+      background: #f8fafc;
+      resize: vertical;
+    }
+
+    .hint {
+      font-size: 0.82rem;
+      color: #475569;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="card">
+      <div class="hint">
+        დააჭირე დაფაზე იმ წერტილებს, საიდანაც იწყება და საითაც მიდის ქართული „ა“.
+      </div>
+
+      <div class="toolbar">
+        <button type="button" class="btn active" id="s1Btn">შტრიხი 1 (მწვანე)</button>
+        <button type="button" class="btn stroke2" id="s2Btn">შტრიხი 2 (ლურჯი)</button>
+        <button type="button" class="btn" id="undoBtn">↩ უკან</button>
+        <button type="button" class="btn danger" id="clearBtn">🗑 გასუფთავება</button>
+        <button type="button" class="btn copy" id="copyBtn">📋 კოპირება</button>
+      </div>
+
+      <div class="stage">
+        <svg class="board" id="boardSvg" viewBox="0 0 300 234">
+          <g id="gridLayer"></g>
+          <line class="line-guide" x1="24" y1="50" x2="276" y2="50" />
+          <line class="line-mid" x1="24" y1="118" x2="276" y2="118" />
+          <line class="line-guide" x1="24" y1="186" x2="276" y2="186" />
+          <g id="drawLayer"></g>
+        </svg>
+      </div>
+    </div>
+
+    <div class="card">
+      <textarea id="outBox" readonly></textarea>
+    </div>
+  </div>
+
+  <script>
+    const gridLayer = document.getElementById('gridLayer');
+    const drawLayer = document.getElementById('drawLayer');
+    const boardSvg = document.getElementById('boardSvg');
+    const s1Btn = document.getElementById('s1Btn');
+    const s2Btn = document.getElementById('s2Btn');
+    const undoBtn = document.getElementById('undoBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const copyBtn = document.getElementById('copyBtn');
+    const outBox = document.getElementById('outBox');
+
+    for (let x = 20; x <= 280; x += 20) {
+      const l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      l.setAttribute('class', 'grid-line');
+      l.setAttribute('x1', x);
+      l.setAttribute('y1', 20);
+      l.setAttribute('x2', x);
+      l.setAttribute('y2', 214);
+      gridLayer.appendChild(l);
+    }
+    for (let y = 20; y <= 214; y += 20) {
+      const l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      l.setAttribute('class', 'grid-line');
+      l.setAttribute('x1', 20);
+      l.setAttribute('y1', y);
+      l.setAttribute('x2', 280);
+      l.setAttribute('y2', y);
+      gridLayer.appendChild(l);
+    }
+
+    let activeStroke = 0;
+    const strokes = [[], []];
+
+    function setStrokeMode(idx) {
+      activeStroke = idx;
+      s1Btn.classList.toggle('active', idx === 0);
+      s2Btn.classList.toggle('active', idx === 1);
+    }
+
+    s1Btn.addEventListener('click', () => setStrokeMode(0));
+    s2Btn.addEventListener('click', () => setStrokeMode(1));
+
+    function renderAll() {
+      drawLayer.innerHTML = '';
+      const colors = ['#0f766e', '#2563eb'];
+
+      strokes.forEach((pts, sIdx) => {
+        if (pts.length > 1) {
+          const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute('d', d);
+          path.setAttribute('fill', 'none');
+          path.setAttribute('stroke', colors[sIdx]);
+          path.setAttribute('stroke-width', '4');
+          path.setAttribute('stroke-linecap', 'round');
+          path.setAttribute('stroke-linejoin', 'round');
+          drawLayer.appendChild(path);
+        }
+
+        pts.forEach((p, idx) => {
+          const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          c.setAttribute('cx', p.x);
+          c.setAttribute('cy', p.y);
+          c.setAttribute('r', '5.5');
+          c.setAttribute('fill', colors[sIdx]);
+          drawLayer.appendChild(c);
+
+          const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+          t.setAttribute('x', p.x + 7);
+          t.setAttribute('y', p.y - 5);
+          t.setAttribute('font-size', '10');
+          t.setAttribute('font-weight', '800');
+          t.setAttribute('fill', '#0f172a');
+          t.textContent = `${sIdx + 1}.${idx + 1}`;
+          drawLayer.appendChild(t);
+        });
+      });
+
+      outBox.value = JSON.stringify({
+        stroke1: strokes[0],
+        stroke2: strokes[1]
+      }, null, 2);
+    }
+
+    boardSvg.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const r = boardSvg.getBoundingClientRect();
+      const x = Math.round(((e.clientX - r.left) / r.width) * 300);
+      const y = Math.round(((e.clientY - r.top) / r.height) * 234);
+      strokes[activeStroke].push({ x, y });
+      renderAll();
+    });
+
+    undoBtn.addEventListener('click', () => {
+      strokes[activeStroke].pop();
+      renderAll();
+    });
+
+    clearBtn.addEventListener('click', () => {
+      strokes[0] = [];
+      strokes[1] = [];
+      renderAll();
+    });
+
+    copyBtn.addEventListener('click', async () => {
+      outBox.select();
+      try {
+        await navigator.clipboard.writeText(outBox.value);
+        copyBtn.textContent = '✓ დაკოპირდა';
+        setTimeout(() => (copyBtn.textContent = '📋 კოპირება'), 1200);
+      } catch (_) {}
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>
