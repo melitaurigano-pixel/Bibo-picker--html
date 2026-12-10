@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>BIBO Studio | კოორდინატების ამღები — ა</title>
+  <title>BIBO Studio | კოორდინატების ამღები — ჩარჩოთი</title>
   <style>
     *, *::before, *::after {
       box-sizing: border-box;
@@ -97,13 +97,27 @@
 
     .line-guide {
       stroke: #bfdbfe;
-      stroke-width: 1.6;
+      stroke-width: 1.4;
     }
 
     .line-mid {
       stroke: #fecdd3;
-      stroke-width: 1.8;
-      stroke-dasharray: 8 8;
+      stroke-width: 1.5;
+      stroke-dasharray: 6 6;
+    }
+
+    .letter-box {
+      fill: rgba(15, 118, 110, 0.04);
+      stroke: #0f766e;
+      stroke-width: 2.2;
+      rx: 6;
+    }
+
+    .letter-box-inner {
+      fill: none;
+      stroke: #99f6e4;
+      stroke-width: 1;
+      stroke-dasharray: 4 4;
     }
 
     .grid-line {
@@ -113,12 +127,12 @@
 
     textarea {
       width: 100%;
-      min-height: 120px;
+      min-height: 135px;
       border-radius: 12px;
       border: 1.5px solid #cbd5e1;
       padding: 10px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 0.82rem;
+      font-size: 0.8rem;
       color: #0f172a;
       background: #f8fafc;
       resize: vertical;
@@ -129,6 +143,19 @@
       color: #475569;
       font-weight: 700;
       margin-bottom: 8px;
+      line-height: 1.4;
+    }
+
+    .frame-badge {
+      display: inline-block;
+      margin-top: 4px;
+      font-size: 0.76rem;
+      color: #0f766e;
+      background: #f0fdfa;
+      border: 1px solid #99f6e4;
+      padding: 3px 8px;
+      border-radius: 8px;
+      font-weight: 700;
     }
   </style>
 </head>
@@ -136,7 +163,8 @@
   <div class="app">
     <div class="card">
       <div class="hint">
-        დააჭირე დაფაზე იმ წერტილებს, საიდანაც იწყება და საითაც მიდის ქართული „ა“.
+        ააწყვე ასო მკაცრ მწვანე ჩარჩოში (ზედა ხაზი = სიმაღლის ზედა ზღვარი, ქვედა ხაზი = სიმაღლის ქვედა ზღვარი, მარცხენა/მარჯვენა = სიგანის ზღვარი), რომ ყველა ასო ერთ ზომაზე იყოს.
+        <div class="frame-badge">ჩარჩო: x [80..220] (სიგანე 140), y [50..186] (სიმაღლე 136)</div>
       </div>
 
       <div class="toolbar">
@@ -150,9 +178,15 @@
       <div class="stage">
         <svg class="board" id="boardSvg" viewBox="0 0 300 234">
           <g id="gridLayer"></g>
-          <line class="line-guide" x1="24" y1="50" x2="276" y2="50" />
-          <line class="line-mid" x1="24" y1="118" x2="276" y2="118" />
-          <line class="line-guide" x1="24" y1="186" x2="276" y2="186" />
+          <line class="line-guide" x1="20" y1="50" x2="280" y2="50" />
+          <line class="line-mid" x1="20" y1="118" x2="280" y2="118" />
+          <line class="line-guide" x1="20" y1="186" x2="280" y2="186" />
+
+          <!-- მკაცრი ჩარჩო ყველა ასოსთვის -->
+          <rect class="letter-box" x="80" y="50" width="140" height="136" />
+          <line class="letter-box-inner" x1="150" y1="50" x2="150" y2="186" />
+          <line class="letter-box-inner" x1="80" y1="118" x2="220" y2="118" />
+
           <g id="drawLayer"></g>
         </svg>
       </div>
@@ -164,6 +198,8 @@
   </div>
 
   <script>
+    const BOX = { x: 80, y: 50, w: 140, h: 136 };
+
     const gridLayer = document.getElementById('gridLayer');
     const drawLayer = document.getElementById('drawLayer');
     const boardSvg = document.getElementById('boardSvg');
@@ -195,6 +231,10 @@
 
     let activeStroke = 0;
     const strokes = [[], []];
+
+    function clamp(val, min, max) {
+      return Math.max(min, Math.min(max, val));
+    }
 
     function setStrokeMode(idx) {
       activeStroke = idx;
@@ -241,17 +281,36 @@
         });
       });
 
+      const normalizedStroke1 = strokes[0].map((p) => ({
+        nx: Number(((p.x - BOX.x) / BOX.w).toFixed(3)),
+        ny: Number(((p.y - BOX.y) / BOX.h).toFixed(3))
+      }));
+
+      const normalizedStroke2 = strokes[1].map((p) => ({
+        nx: Number(((p.x - BOX.x) / BOX.w).toFixed(3)),
+        ny: Number(((p.y - BOX.y) / BOX.h).toFixed(3))
+      }));
+
       outBox.value = JSON.stringify({
+        frame: BOX,
         stroke1: strokes[0],
-        stroke2: strokes[1]
+        stroke2: strokes[1],
+        normalized: {
+          stroke1: normalizedStroke1,
+          stroke2: normalizedStroke2
+        }
       }, null, 2);
     }
 
     boardSvg.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       const r = boardSvg.getBoundingClientRect();
-      const x = Math.round(((e.clientX - r.left) / r.width) * 300);
-      const y = Math.round(((e.clientY - r.top) / r.height) * 234);
+      const rawX = Math.round(((e.clientX - r.left) / r.width) * 300);
+      const rawY = Math.round(((e.clientY - r.top) / r.height) * 234);
+
+      const x = clamp(rawX, BOX.x, BOX.x + BOX.w);
+      const y = clamp(rawY, BOX.y, BOX.y + BOX.h);
+
       strokes[activeStroke].push({ x, y });
       renderAll();
     });
