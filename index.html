@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>BIBO Studio | კოორდინატების ამღები — ჩარჩოთი</title>
+  <title>BIBO Studio | ასოს მოხაზვა — მრავალ-შტრიხიანი ავტო-გასწორება</title>
   <style>
     *, *::before, *::after {
       box-sizing: border-box;
@@ -55,15 +55,10 @@
       cursor: pointer;
     }
 
-    .btn.active {
-      background: #0f766e;
+    .btn.autofix.active {
+      background: #059669;
       color: #ffffff;
-      border-color: #0f766e;
-    }
-
-    .btn.stroke2.active {
-      background: #2563eb;
-      border-color: #2563eb;
+      border-color: #059669;
     }
 
     .btn.danger {
@@ -93,6 +88,8 @@
       height: 100%;
       display: block;
       touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
     }
 
     .line-guide {
@@ -127,7 +124,7 @@
 
     textarea {
       width: 100%;
-      min-height: 135px;
+      min-height: 145px;
       border-radius: 12px;
       border: 1.5px solid #cbd5e1;
       padding: 10px;
@@ -163,14 +160,13 @@
   <div class="app">
     <div class="card">
       <div class="hint">
-        ააწყვე ასო მკაცრ მწვანე ჩარჩოში (ზედა ხაზი = სიმაღლის ზედა ზღვარი, ქვედა ხაზი = სიმაღლის ქვედა ზღვარი, მარცხენა/მარჯვენა = სიგანის ზღვარი), რომ ყველა ასო ერთ ზომაზე იყოს.
+        მოხაზე კომპონენტი ჩარჩოში, აუშვი ხელი (გასწორებული ხაზი დარჩება) და გააგრძელე შემდეგი შტრიხით ბუნებრივად. „უკან“ შლის მხოლოდ ბოლო შტრიხს.
         <div class="frame-badge">ჩარჩო: x [80..220] (სიგანე 140), y [50..186] (სიმაღლე 136)</div>
       </div>
 
       <div class="toolbar">
-        <button type="button" class="btn active" id="s1Btn">შტრიხი 1 (მწვანე)</button>
-        <button type="button" class="btn stroke2" id="s2Btn">შტრიხი 2 (ლურჯი)</button>
-        <button type="button" class="btn" id="undoBtn">↩ უკან</button>
+        <button type="button" class="btn autofix active" id="autoFixBtn">✨ ავტო-გასწორება: ჩართულია</button>
+        <button type="button" class="btn" id="undoBtn">↩ ბოლო შტრიხის წაშლა</button>
         <button type="button" class="btn danger" id="clearBtn">🗑 გასუფთავება</button>
         <button type="button" class="btn copy" id="copyBtn">📋 კოპირება</button>
       </div>
@@ -182,7 +178,6 @@
           <line class="line-mid" x1="20" y1="118" x2="280" y2="118" />
           <line class="line-guide" x1="20" y1="186" x2="280" y2="186" />
 
-          <!-- მკაცრი ჩარჩო ყველა ასოსთვის -->
           <rect class="letter-box" x="80" y="50" width="140" height="136" />
           <line class="letter-box-inner" x1="150" y1="50" x2="150" y2="186" />
           <line class="letter-box-inner" x1="80" y1="118" x2="220" y2="118" />
@@ -199,12 +194,13 @@
 
   <script>
     const BOX = { x: 80, y: 50, w: 140, h: 136 };
+    const SAMPLE_STEP = 18;
+    const COLORS = ['#0f766e', '#2563eb', '#d97706', '#7c3aed', '#db2777'];
 
     const gridLayer = document.getElementById('gridLayer');
     const drawLayer = document.getElementById('drawLayer');
     const boardSvg = document.getElementById('boardSvg');
-    const s1Btn = document.getElementById('s1Btn');
-    const s2Btn = document.getElementById('s2Btn');
+    const autoFixBtn = document.getElementById('autoFixBtn');
     const undoBtn = document.getElementById('undoBtn');
     const clearBtn = document.getElementById('clearBtn');
     const copyBtn = document.getElementById('copyBtn');
@@ -229,100 +225,332 @@
       gridLayer.appendChild(l);
     }
 
-    let activeStroke = 0;
-    const strokes = [[], []];
+    let isDrawing = false;
+    let autoFixEnabled = true;
+
+    const strokes = [];
 
     function clamp(val, min, max) {
       return Math.max(min, Math.min(max, val));
     }
 
-    function setStrokeMode(idx) {
-      activeStroke = idx;
-      s1Btn.classList.toggle('active', idx === 0);
-      s2Btn.classList.toggle('active', idx === 1);
+    function dist(a, b) {
+      return Math.hypot(b.x - a.x, b.y - a.y);
     }
 
-    s1Btn.addEventListener('click', () => setStrokeMode(0));
-    s2Btn.addEventListener('click', () => setStrokeMode(1));
+    function pointToSegmentDist(p, a, b) {
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const lenSq = dx * dx + dy * dy;
+      if (lenSq === 0) return dist(p, a);
+      let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq;
+      t = clamp(t, 0, 1);
+      return dist(p, { x: a.x + t * dx, y: a.y + t * dy });
+    }
+
+    function rdpSimplify(pts, epsilon) {
+      if (pts.length <= 2) return pts.slice();
+      let maxDist = 0;
+      let index = 0;
+      const start = pts[0];
+      const end = pts[pts.length - 1];
+
+      for (let i = 1; i < pts.length - 1; i++) {
+        const d = pointToSegmentDist(pts[i], start, end);
+        if (d > maxDist) {
+          maxDist = d;
+          index = i;
+        }
+      }
+
+      if (maxDist > epsilon) {
+        const left = rdpSimplify(pts.slice(0, index + 1), epsilon);
+        const right = rdpSimplify(pts.slice(index), epsilon);
+        return left.slice(0, -1).concat(right);
+      }
+      return [start, end];
+    }
+
+    function chaikinSmooth(pts, iterations = 3) {
+      if (pts.length < 3) return pts.slice();
+      let curr = pts.slice();
+      for (let k = 0; k < iterations; k++) {
+        const next = [curr[0]];
+        for (let i = 0; i < curr.length - 1; i++) {
+          const p0 = curr[i];
+          const p1 = curr[i + 1];
+          const q = {
+            x: 0.75 * p0.x + 0.25 * p1.x,
+            y: 0.75 * p0.y + 0.25 * p1.y
+          };
+          const r = {
+            x: 0.25 * p0.x + 0.75 * p1.x,
+            y: 0.25 * p0.y + 0.75 * p1.y
+          };
+          next.push(q, r);
+        }
+        next.push(curr[curr.length - 1]);
+        curr = next;
+      }
+      return curr.map((p) => ({
+        x: clamp(Math.round(p.x), BOX.x, BOX.x + BOX.w),
+        y: clamp(Math.round(p.y), BOX.y, BOX.y + BOX.h)
+      }));
+    }
+
+    function autoCorrectStroke(rawPath) {
+      if (!rawPath || rawPath.length === 0) return [];
+      if (rawPath.length === 1) return [{ x: rawPath[0].x, y: rawPath[0].y }];
+
+      const start = rawPath[0];
+      const end = rawPath[rawPath.length - 1];
+      const directLen = dist(start, end);
+
+      let maxDev = 0;
+      for (let i = 1; i < rawPath.length - 1; i++) {
+        const d = pointToSegmentDist(rawPath[i], start, end);
+        if (d > maxDev) maxDev = d;
+      }
+
+      if (directLen > 10 && maxDev < Math.max(5.5, directLen * 0.09)) {
+        const steps = Math.max(2, Math.round(directLen / 4));
+        const straight = [];
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          straight.push({
+            x: clamp(Math.round(start.x + (end.x - start.x) * t), BOX.x, BOX.x + BOX.w),
+            y: clamp(Math.round(start.y + (end.y - start.y) * t), BOX.y, BOX.y + BOX.h)
+          });
+        }
+        return straight;
+      }
+
+      const isClosedLoop = directLen < 16 && rawPath.length > 10;
+      let basePts = rawPath.slice();
+      if (isClosedLoop) {
+        basePts.push({ x: start.x, y: start.y });
+      }
+
+      const simplified = rdpSimplify(basePts, 3.2);
+      return chaikinSmooth(simplified.length >= 3 ? simplified : basePts, 3);
+    }
+
+    function buildSmoothSvgPath(pts) {
+      if (!pts || pts.length === 0) return '';
+      if (pts.length === 1) return '';
+      if (pts.length === 2) {
+        return `M ${pts[0].x} ${pts[0].y} L ${pts[1].x} ${pts[1].y}`;
+      }
+
+      let d = `M ${pts[0].x} ${pts[0].y}`;
+      for (let i = 1; i < pts.length - 1; i++) {
+        const midX = ((pts[i].x + pts[i + 1].x) / 2).toFixed(1);
+        const midY = ((pts[i].y + pts[i + 1].y) / 2).toFixed(1);
+        d += ` Q ${pts[i].x} ${pts[i].y} ${midX} ${midY}`;
+      }
+      const last = pts[pts.length - 1];
+      d += ` L ${last.x} ${last.y}`;
+      return d;
+    }
+
+    function computeAutoPoints(pathPts, step = SAMPLE_STEP) {
+      if (!pathPts || pathPts.length === 0) return [];
+      if (pathPts.length === 1) return [{ x: pathPts[0].x, y: pathPts[0].y }];
+
+      const result = [{ x: pathPts[0].x, y: pathPts[0].y }];
+      let accDist = 0;
+
+      for (let i = 1; i < pathPts.length; i++) {
+        let prev = pathPts[i - 1];
+        let curr = pathPts[i];
+        let segLen = dist(prev, curr);
+
+        while (accDist + segLen >= step && segLen > 0) {
+          const remain = step - accDist;
+          const t = remain / segLen;
+          const nx = Math.round(prev.x + (curr.x - prev.x) * t);
+          const ny = Math.round(prev.y + (curr.y - prev.y) * t);
+          const pt = { x: nx, y: ny };
+          result.push(pt);
+          prev = pt;
+          segLen = dist(prev, curr);
+          accDist = 0;
+        }
+        accDist += segLen;
+      }
+
+      const last = pathPts[pathPts.length - 1];
+      const lastAuto = result[result.length - 1];
+      if (dist(lastAuto, last) >= step * 0.45) {
+        result.push({ x: last.x, y: last.y });
+      }
+
+      return result;
+    }
+
+    function recomputeStroke(st, finalize = false) {
+      if (!st.rawPath.length) {
+        st.correctedPath = [];
+        st.autoPoints = [];
+        return;
+      }
+      if (!autoFixEnabled) {
+        st.correctedPath = st.rawPath.slice();
+      } else {
+        st.correctedPath = finalize
+          ? autoCorrectStroke(st.rawPath)
+          : chaikinSmooth(rdpSimplify(st.rawPath, 2.2), 2);
+      }
+      st.autoPoints = computeAutoPoints(st.correctedPath);
+    }
+
+    function getPointFromClient(clientX, clientY) {
+      const r = boardSvg.getBoundingClientRect();
+      if (!r.width || !r.height) return { x: BOX.x, y: BOX.y };
+      const rawX = Math.round(((clientX - r.left) / r.width) * 300);
+      const rawY = Math.round(((clientY - r.top) / r.height) * 234);
+      return {
+        x: clamp(rawX, BOX.x, BOX.x + BOX.w),
+        y: clamp(rawY, BOX.y, BOX.y + BOX.h)
+      };
+    }
+
+    autoFixBtn.addEventListener('click', () => {
+      autoFixEnabled = !autoFixEnabled;
+      autoFixBtn.classList.toggle('active', autoFixEnabled);
+      autoFixBtn.textContent = autoFixEnabled
+        ? '✨ ავტო-გასწორება: ჩართულია'
+        : '✨ ავტო-გასწორება: გამორთულია';
+      strokes.forEach((st) => recomputeStroke(st, true));
+      renderAll();
+    });
 
     function renderAll() {
       drawLayer.innerHTML = '';
-      const colors = ['#0f766e', '#2563eb'];
 
-      strokes.forEach((pts, sIdx) => {
+      strokes.forEach((st, sIdx) => {
+        const color = COLORS[sIdx % COLORS.length];
+        const pts = st.correctedPath;
         if (pts.length > 1) {
-          const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+          const d = buildSmoothSvgPath(pts);
           const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
           path.setAttribute('d', d);
           path.setAttribute('fill', 'none');
-          path.setAttribute('stroke', colors[sIdx]);
-          path.setAttribute('stroke-width', '4');
+          path.setAttribute('stroke', color);
+          path.setAttribute('stroke-width', '4.5');
           path.setAttribute('stroke-linecap', 'round');
           path.setAttribute('stroke-linejoin', 'round');
           drawLayer.appendChild(path);
+        } else if (pts.length === 1) {
+          const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          dot.setAttribute('cx', pts[0].x);
+          dot.setAttribute('cy', pts[0].y);
+          dot.setAttribute('r', '2.5');
+          dot.setAttribute('fill', color);
+          drawLayer.appendChild(dot);
         }
-
-        pts.forEach((p, idx) => {
-          const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-          c.setAttribute('cx', p.x);
-          c.setAttribute('cy', p.y);
-          c.setAttribute('r', '5.5');
-          c.setAttribute('fill', colors[sIdx]);
-          drawLayer.appendChild(c);
-
-          const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-          t.setAttribute('x', p.x + 7);
-          t.setAttribute('y', p.y - 5);
-          t.setAttribute('font-size', '10');
-          t.setAttribute('font-weight', '800');
-          t.setAttribute('fill', '#0f172a');
-          t.textContent = `${sIdx + 1}.${idx + 1}`;
-          drawLayer.appendChild(t);
-        });
       });
 
-      const normalizedStroke1 = strokes[0].map((p) => ({
-        nx: Number(((p.x - BOX.x) / BOX.w).toFixed(3)),
-        ny: Number(((p.y - BOX.y) / BOX.h).toFixed(3))
-      }));
-
-      const normalizedStroke2 = strokes[1].map((p) => ({
-        nx: Number(((p.x - BOX.x) / BOX.w).toFixed(3)),
-        ny: Number(((p.y - BOX.y) / BOX.h).toFixed(3))
+      const strokesOut = strokes.map((st, idx) => ({
+        stroke: idx + 1,
+        points: st.autoPoints,
+        normalized: st.autoPoints.map((p) => ({
+          nx: Number(((p.x - BOX.x) / BOX.w).toFixed(3)),
+          ny: Number(((p.y - BOX.y) / BOX.h).toFixed(3))
+        }))
       }));
 
       outBox.value = JSON.stringify({
         frame: BOX,
-        stroke1: strokes[0],
-        stroke2: strokes[1],
-        normalized: {
-          stroke1: normalizedStroke1,
-          stroke2: normalizedStroke2
-        }
+        autoFix: autoFixEnabled,
+        step: SAMPLE_STEP,
+        strokes: strokesOut
       }, null, 2);
     }
 
-    boardSvg.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      const r = boardSvg.getBoundingClientRect();
-      const rawX = Math.round(((e.clientX - r.left) / r.width) * 300);
-      const rawY = Math.round(((e.clientY - r.top) / r.height) * 234);
-
-      const x = clamp(rawX, BOX.x, BOX.x + BOX.w);
-      const y = clamp(rawY, BOX.y, BOX.y + BOX.h);
-
-      strokes[activeStroke].push({ x, y });
+    function startDraw(clientX, clientY) {
+      isDrawing = true;
+      const pt = getPointFromClient(clientX, clientY);
+      const newStroke = {
+        rawPath: [pt],
+        correctedPath: [],
+        autoPoints: []
+      };
+      strokes.push(newStroke);
+      recomputeStroke(newStroke, false);
       renderAll();
+    }
+
+    function moveDraw(clientX, clientY) {
+      if (!isDrawing || strokes.length === 0) return;
+      const currentStroke = strokes[strokes.length - 1];
+      const pt = getPointFromClient(clientX, clientY);
+      const arr = currentStroke.rawPath;
+      const prev = arr[arr.length - 1];
+      if (!prev || dist(prev, pt) >= 1.5) {
+        arr.push(pt);
+        recomputeStroke(currentStroke, false);
+        renderAll();
+      }
+    }
+
+    function endDraw() {
+      if (!isDrawing) return;
+      isDrawing = false;
+      if (strokes.length > 0) {
+        recomputeStroke(strokes[strokes.length - 1], true);
+      }
+      renderAll();
+    }
+
+    boardSvg.addEventListener('touchstart', (e) => {
+      if (e.touches.length > 0) {
+        e.preventDefault();
+        startDraw(e.touches[0].clientX, e.touches[0].clientY);
+      }
+    }, { passive: false });
+
+    boardSvg.addEventListener('touchmove', (e) => {
+      if (!isDrawing || e.touches.length === 0) return;
+      e.preventDefault();
+      moveDraw(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
+
+    boardSvg.addEventListener('touchend', (e) => {
+      if (!isDrawing) return;
+      e.preventDefault();
+      endDraw();
+    }, { passive: false });
+
+    boardSvg.addEventListener('touchcancel', (e) => {
+      if (!isDrawing) return;
+      e.preventDefault();
+      endDraw();
+    }, { passive: false });
+
+    boardSvg.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') return;
+      e.preventDefault();
+      startDraw(e.clientX, e.clientY);
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch' || !isDrawing) return;
+      moveDraw(e.clientX, e.clientY);
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      if (e.pointerType === 'touch') return;
+      endDraw();
     });
 
     undoBtn.addEventListener('click', () => {
-      strokes[activeStroke].pop();
+      strokes.pop();
       renderAll();
     });
 
     clearBtn.addEventListener('click', () => {
-      strokes[0] = [];
-      strokes[1] = [];
+      strokes.length = 0;
       renderAll();
     });
 
